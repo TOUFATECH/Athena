@@ -2,18 +2,28 @@
  * Données : Supabase (schéma athena), via la fonction protégée public.athena_rpc.
  * Les vérifications tournent côté base toutes les minutes (pg_cron), même page fermée. */
 (() => {
+  // Raccourci : renvoie l'élément de la page qui porte cet identifiant.
   const $ = id => document.getElementById(id);
+  // Réglages publics (adresse du projet Supabase et clé anonyme), chargés par assets/config.js.
   const CFG = window.ATHENA_CONFIG || {};
+  // Client Supabase : la session reste ouverte et se renouvelle seule.
   const sb = window.supabase && window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
+  // Catégories proposées pour classer les sites, dans l'ordre d'affichage des filtres.
   const TYPES = ["Site vitrine", "E-commerce", "Réservation / Rendez-vous", "Application / SaaS", "Blog / Média", "Portfolio", "Landing page", "Institutionnel", "Association", "Restaurant", "Immobilier", "Événementiel", "Formation / Éducation", "Forum / Communauté", "Intranet / Outil interne", "Autre"];
+  // État du tableau de bord : liste des sites, recherche, filtre, menu ouvert, vue affichée, utilisateur connecté.
   const S = { sites: [], q: "", cat: "Tous", loaded: false, readOnly: false, menu: null, confirm: null, editing: null, revealed: false, view: "dash", me: null };
+  // Logo en cours de modification dans le formulaire d'ajout ou de modification.
   const F = { logo: undefined };     // undefined = inchangé, "" = retiré, data URI = nouveau
+  // Aperçus et icônes des sites, gardés en cache dans le navigateur.
   const live = {};
+  // Données de surveillance : vue d'ensemble, requêtes en cours, nouvel essai d'aperçu, base injoignable.
   const mon = { ov: null, busy: 0, retried: {}, down: false };
+  // État de la fiche d'un site : onglet, période, filtre des échecs, données chargées, canaux d'alerte.
   const D = { id: null, tab: "apercu", period: "24h", fails: false, data: null, loading: false, err: null, ch: null, msg: {}, newKind: "discord" };
 
+  // Icônes SVG utilisées dans les boutons et les menus.
   const I = {
     dots: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>',
     arrow: '<svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 11 11 5M6 5h5v5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -29,22 +39,29 @@
     ext: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h4v4M13 3 7 9M11 9.5V13H3V5h3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
 
-  /* ---------- helpers ---------- */
+  /* ---------- outils ---------- */
+  // Échappe le texte avant de l'insérer dans le HTML (protège contre l'injection de code).
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Nom de domaine d'une adresse, sans « www. ».
   const host = u => { try { return new URL(u).host.replace(/^www\./, ""); } catch { return u; } };
+  // Initiales d'un nom, affichées quand le site n'a pas d'icône.
   const initials = n => { const w = String(n || "?").trim().split(/[\s\-_.]+/).filter(Boolean); return ((w[0]?.[0] || "?") + (w[1]?.[0] || "")).toUpperCase(); };
+  // Vérifie qu'une valeur est bien une image encodée (data URI) avant de l'afficher.
   const isImgData = v => typeof v === "string" && /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(v);
+  // Formats d'affichage : pourcentage, millisecondes et dates en français.
   const fmtPct = v => v == null ? "—" : (Number(v) >= 99.995 ? "100" : Number(v).toFixed(2).replace(".", ",")) + " %";
   const fmtMs = v => v == null ? "—" : Math.round(v) + " ms";
   const dtf = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
   const dtfs = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const dtd = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short" });
   const fmtDate = iso => iso ? dtf.format(new Date(iso)) : "—";
+  // Nettoie l'adresse saisie : ajoute https:// si besoin et refuse ce qui n'est pas une adresse web valide.
   function normUrl(u) {
     u = (u || "").trim(); if (!u) return "";
     if (!/^https?:\/\//i.test(u)) u = "https://" + u;
     try { const x = new URL(u); return /^https?:$/.test(x.protocol) && x.hostname.includes(".") ? x.href : ""; } catch { return ""; }
   }
+  // Durée écoulée depuis une date, en clair (« il y a 5 min »).
   function ago(iso) {
     if (!iso) return "jamais";
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -53,6 +70,7 @@
     if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
     return `il y a ${Math.round(s / 86400)} j`;
   }
+  // Durée entre deux dates (ou jusqu'à maintenant), en clair.
   function dur(a, b) {
     const s = Math.max(0, ((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
     if (s < 60) return `${Math.round(s)} s`;
@@ -60,19 +78,25 @@
     if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
     return `${Math.floor(s / 86400)} j ${Math.round((s % 86400) / 3600)} h`;
   }
+  // Petit message temporaire en bas de l'écran.
   let tt; function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2400); }
+  // Date au format attendu par un champ « date et heure ».
   const toLocalInput = d => { const p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-  /* ---------- local preview cache (per browser) ---------- */
+  /* ---------- cache local des aperçus (par navigateur) ---------- */
+  // Clé du cache local ; au chargement, on relit le cache et on remet à zéro les vérifications en cours.
   const LS = "athena.live.v1";
   try { Object.assign(live, JSON.parse(localStorage.getItem(LS) || "{}")); for (const k in live) { live[k].checking = false; live[k].pending = false; } } catch {}
+  // Sauvegarde le cache local ; si la place manque, on ne garde que les icônes.
   function persist() {
     try { const o = {}; for (const k in live) { const { checking, pending, ...rest } = live[k]; o[k] = rest; } localStorage.setItem(LS, JSON.stringify(o)); }
     catch { try { const o = {}; for (const k in live) o[k] = { icon: live[k].icon }; localStorage.setItem(LS, JSON.stringify(o)); } catch {} }
   }
 
   /* ---------- API ---------- */
+  // Erreur renvoyée par la base, avec son code.
   class ApiError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
+  // Appelle la fonction protégée athena_rpc. Gère le compte non autorisé et la session expirée.
   async function rpc(action, args = {}) {
     const { data, error } = await sb.rpc("athena_rpc", { action, args });
     if (error) {
@@ -83,24 +107,30 @@
     if (mon.down) setNotice(null);
     return data;
   }
+  // Message d'erreur lisible, limité à 200 caractères.
   const errText = e => (e && e.message ? e.message : "La requête a échoué.").slice(0, 200);
+  // Affiche ou masque le bandeau d'avertissement en haut de page.
   function setNotice(html) {
     mon.down = !!html;
     $("notice").innerHTML = html || ""; $("notice").hidden = !html;
   }
+  // Base injoignable (erreur sans code) : on prévient et on propose de réessayer.
   function netFail(e) {
     if (e && !e.code) setNotice(`<span><b>Connexion à la base impossible.</b> Les données affichées datent de la dernière lecture.</span><button class="btn sm" type="button" data-fix="retry">Réessayer</button>`);
   }
   $("notice").addEventListener("click", e => { if (e.target.closest("[data-fix]")) { setNotice(null); refreshAll(true); } });
 
+  // Charge la liste des sites suivis.
   async function loadSites() {
     S.sites = await rpc("sites");
     S.loaded = true;
   }
+  // Charge la vue d'ensemble de la surveillance, indexée par site.
   async function loadOverview() {
     const r = await rpc("overview");
     if (r) mon.ov = { ...r, byId: Object.fromEntries((r.monitors || []).map(m => [m.id, m])) };
   }
+  // Demande la capture et l'icône d'un site. Si la capture n'est pas prête, on réessaie une fois 25 s plus tard.
   async function loadPreview(url, force) {
     const L = live[url] || (live[url] = {});
     if (L.checking) return;
@@ -118,6 +148,7 @@
     finally { L.checking = false; mon.busy--; persist(); renderDash(); if (S.view === "detail") renderDetail(); }
   }
   let refreshing = false;
+  // Recharge les sites et la surveillance, puis les aperçus de plus de 15 min (ou tous, si demandé).
   async function refreshAll(manual) {
     if (!S.me || refreshing) return;
     refreshing = true; mon.busy++; renderDash();
@@ -132,11 +163,13 @@
     finally { refreshing = false; mon.busy--; renderDash(); }
   }
   $("refreshBtn").onclick = () => refreshAll(true);
+  // Rafraîchissement automatique chaque minute, seulement quand l'onglet est visible.
   setInterval(() => { if (document.visibilityState === "visible" && S.me) { refreshAll(false); if (S.view === "detail" && !D.loading) loadDetail(true); } }, 60000);
   setInterval(() => { if (S.view === "dash" && S.me) renderStats(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.me) refreshAll(false); });
 
-  /* ---------- status model ---------- */
+  /* ---------- calcul des statuts ---------- */
+  // Statut affiché d'un site (en ligne, lent, hors ligne, maintenance, bloqué…), d'après la dernière vérification.
   function statusOf(s) {
     const m = mon.ov && mon.ov.byId[s.id];
     if (m) {
@@ -152,15 +185,19 @@
     }
     return mon.down ? { k: "idle", label: "Statut indisponible" } : { k: "check", label: "Vérification…" };
   }
+  // Classe CSS associée à chaque statut.
   const cls = k => k === "up" ? "s-up" : k === "down" ? "s-down" : k === "warn" ? "s-warn" : k === "check" ? "s-check" : "s-idle";
+  // Pastille de statut, avec temps de réponse et code HTTP s'ils sont connus.
   const pillHTML = st => `<span class="dot"></span>${esc(st.label)}${st.ms != null ? ` <span class="ms">${st.ms} ms</span>` : ""}${st.code ? ` <span class="ms">${st.code}</span>` : ""}`;
+  // Icône du site : logo choisi, sinon favicon récupéré, sinon initiales.
   function iconHTML(s) {
     const L = live[s.url] || {};
     const src = isImgData(s.logo) ? s.logo : (isImgData(L.icon) ? L.icon : null);
     return src ? `<img src="${esc(src)}" alt="">` : esc(initials(s.name));
   }
 
-  /* ---------- dashboard ---------- */
+  /* ---------- tableau de bord ---------- */
+  // Chiffres du tableau de bord : sites, en ligne, hors ligne, incidents, disponibilité et temps moyen sur 24 h.
   function renderStats() {
     const n = S.sites.length, ov = mon.ov;
     let up = 0, down = 0;
@@ -175,12 +212,14 @@
       cell("Temps moyen", ov && ov.avg24 != null ? Math.round(ov.avg24) : "—", ov && ov.avg24 != null ? "<small>ms</small>" : "");
     $("refreshBtn").classList.toggle("spin", mon.busy > 0);
   }
+  // Barre des 40 dernières vérifications et disponibilité 24 h du site.
   function beatsHTML(s) {
     const m = mon.ov && mon.ov.byId[s.id];
     const bars = (m && m.bars) || [];
     const cells = Array.from({ length: 40 }, (_, i) => { const b = bars[bars.length - 40 + i]; return b ? `<i class="${esc(b[0])}" title="${esc(fmtDate(b[1]))} · ${b[2] != null ? b[2] + " ms" : "échec"}"></i>` : "<i></i>"; }).join("");
     return `<div class="beats"><div class="beat" aria-hidden="true">${cells}</div><div class="pct">${m && m.up24 != null ? fmtPct(m.up24) : "—"}<small>24 h</small></div></div>`;
   }
+  // Affiche le tableau de bord : filtres, cartes des sites, menus et confirmations.
   function renderDash() {
     if (!S.me) return;
     const present = [...new Set(S.sites.map(s => s.cat).filter(Boolean))].sort((a, b) => TYPES.indexOf(a) - TYPES.indexOf(b));
@@ -232,7 +271,8 @@
     }).join("");
   }
 
-  /* ---------- detail ---------- */
+  /* ---------- fiche d'un site ---------- */
+  // Ouvre la fiche d'un site et charge ses données.
   function openDetail(id, tab) {
     S.menu = null; S.confirm = null;
     D.id = id; D.tab = tab || "apercu"; D.data = null; D.err = null; D.msg = {};
@@ -242,6 +282,7 @@
     window.scrollTo({ top: 0 });
     renderDetail(); loadDetail(); loadChannels();
   }
+  // Ferme la fiche et revient au tableau de bord.
   function closeDetail() {
     S.view = "dash"; D.id = null;
     $("detail").hidden = true; $("dash").hidden = false;
@@ -250,6 +291,7 @@
   }
   $("home").onclick = () => { if (S.view === "detail") closeDetail(); };
 
+  // Charge le détail d'un site (contrôles, incidents, maintenance, alertes) pour la période choisie.
   async function loadDetail(silent) {
     if (!D.id) return;
     D.loading = !silent; if (!silent) renderDetail();
@@ -262,11 +304,13 @@
     } catch (e) { D.err = errText(e); netFail(e); }
     finally { D.loading = false; renderDetail(); }
   }
+  // Charge les canaux d'alerte (Discord, Slack, Telegram, webhook).
   async function loadChannels() {
     try { D.ch = await rpc("channels"); } catch {}
     if (S.view === "detail") renderDetail();
   }
 
+  // Courbe SVG du temps de réponse sur la période (24 h, 7 j ou 30 j).
   function chartSVG(series, period) {
     const W = 640, H = 170, L = 40, R = 10, T = 12, B = 22;
     const now = Date.now(), span = { "24h": 864e5, "7d": 6048e5, "30d": 2592e6 }[period];
@@ -286,6 +330,7 @@
     const last = pts[pts.length - 1];
     return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Temps de réponse sur la période">${g}<path class="area" d="${area}"/><path class="line" d="${d}"/><circle class="end" cx="${x(last[0])}" cy="${y(last[1])}" r="4"/></svg>`;
   }
+  // Bande de disponibilité : une case par tranche de temps, verte, orange ou rouge.
   function stripHTML(series, period) {
     const n = { "24h": 48, "7d": 56, "30d": 60 }[period], span = { "24h": 864e5, "7d": 6048e5, "30d": 2592e6 }[period];
     const start = Date.now() - span, step = span / n;
@@ -293,12 +338,15 @@
     series.forEach(p => { let i = Math.floor((new Date(p[0]).getTime() - start) / step); if (i >= n) i = n - 1; if (i >= 0) { cells[i].ok += p[2]; cells[i].tot += p[3]; } });
     return `<div class="strip" aria-hidden="true">${cells.map(c => `<i class="${!c.tot ? "" : c.ok === c.tot ? "up" : c.ok / c.tot >= .9 ? "mid" : "down"}"></i>`).join("")}</div>`;
   }
+  // Couleur de la disponibilité : bonne au-dessus de 99,9 %, moyenne au-dessus de 98 %.
   const upClass = v => v == null ? "" : v >= 99.9 ? "good" : v >= 98 ? "mid" : "bad";
+  // Libellés en français des types de contrôle, événements, statuts d'incident et canaux.
   const KIND = { http: "HTTP(S)", keyword: "HTTP + mot-clé", dns: "DNS" };
   const EVT = { down: "Panne détectée", up: "Retour en ligne", comment: "Commentaire", status: "Statut changé" };
   const ISTAT = { open: "Ouvert", investigating: "En analyse", identified: "Cause identifiée", resolved: "Résolu" };
   const CH = { discord: "Discord", slack: "Slack", telegram: "Telegram", webhook: "Webhook" };
 
+  // Affiche la fiche d'un site : en-tête, actions et onglet ouvert.
   function renderDetail() {
     if (S.view !== "detail") return;
     const s = S.sites.find(x => x.id === D.id);
@@ -329,8 +377,10 @@
       <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${D.tab === k}">${l}${k === "incidents" && openInc ? `<span class="cnt">${openInc}</span>` : ""}</button>`).join("")}</div>
       <div class="panel fadein">${body}</div>`;
   }
+  // Boutons de choix de la période.
   const periodSeg = () => `<div class="seg" role="group" aria-label="Période">${[["24h", "24 h"], ["7d", "7 j"], ["30d", "30 j"]].map(([k, l]) => `<button type="button" data-period="${k}" aria-pressed="${D.period === k}">${l}</button>`).join("")}</div>`;
 
+  // Onglet Aperçu : disponibilité, temps de réponse, dernier échec, capture et configuration.
   function tabApercu(s, d) {
     const m = d.monitor, u = d.uptime, x = d.stats || {};
     const L = live[s.url] || {};
@@ -382,6 +432,7 @@
   }
 
 
+  // Encadré affiché quand Cloudflare bloque Athena, avec la règle à créer pour la laisser passer.
   function blockedBox(s) {
     const h = host(s.url), p = D.probe;
     const expr = p ? `any(http.request.headers["${p.header.toLowerCase()}"][*] eq "${p.token}")` : "";
@@ -400,6 +451,7 @@
     </div>`;
   }
 
+  // Onglet Historique : journal des vérifications, filtrable sur les échecs.
   function tabHisto(s, d) {
     const rows = d.checks.map(c => {
       const k = c.state === "maintenance" ? "mid" : c.state === "blocked" ? "idle" : c.ok ? (c.state === "degraded" ? "mid" : "ok") : (c.state === "pending" ? "mid" : "ko");
@@ -415,6 +467,7 @@
       </div>`;
   }
 
+  // Onglet Incidents : chronologie de chaque incident, commentaires et statut.
   function tabIncidents(s, d) {
     if (!d.incidents.length) return `<div class="empty"><b>Aucun incident</b>Un incident s'ouvre automatiquement après ${d.monitor.retries} échecs consécutifs, et se ferme au retour en ligne.</div>`;
     return d.incidents.map(i => {
@@ -438,6 +491,7 @@
     }).join("");
   }
 
+  // Onglet Maintenance : programmer une fenêtre et lister celles des 30 derniers jours.
   function tabMaint(s, d) {
     const now = new Date(), later = new Date(now.getTime() + 3600e3);
     const items = d.maintenance.map(x => {
@@ -460,6 +514,7 @@
       <div class="box"><h3>Maintenances</h3>${items ? `<div class="list">${items}</div>` : `<p class="hint">Aucune maintenance sur les 30 derniers jours.</p>`}</div>`;
   }
 
+  // Onglet Alertes : canaux, ajout d'un canal et historique des alertes envoyées.
   function tabAlertes(s, d) {
     const chans = D.ch ? D.ch.channels : null;
     const forThis = c => !c.monitor_ids || c.monitor_ids.includes(s.id);
@@ -492,6 +547,7 @@
       <div class="box"><h3>Alertes envoyées pour ce site</h3>${deliv}</div>`;
   }
 
+  // Onglet Réglages : type de contrôle, fréquence, délais, codes attendus, mot-clé, seuil et rappels.
   function tabReglages(s, d) {
     const m = d.monitor;
     const opt = (v, cur, l) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`;
@@ -520,10 +576,12 @@
       </div>`;
   }
 
+  // Fiche : changement de filtre (échecs uniquement) ou de type de canal.
   $("detail").addEventListener("change", e => {
     if (e.target.id === "d-fails") { D.fails = e.target.checked; loadDetail(); }
     else if (e.target.id === "c-kind") { D.newKind = e.target.value; renderDetail(); }
   });
+  // Fiche : tous les boutons (retour, onglets, période, vérifier, pause, incidents, maintenance, canaux, réglages).
   $("detail").addEventListener("click", async e => {
     const t = e.target.closest("[data-tab],[data-period],[data-d]"); if (!t) return;
     if (t.dataset.tab) { D.tab = t.dataset.tab; D.msg = {}; renderDetail(); return; }
@@ -618,11 +676,13 @@
     }
   });
 
-  /* ---------- add / edit sheet ---------- */
+  /* ---------- formulaire d'ajout et de modification ---------- */
+  // Remplit la liste des catégories du formulaire.
   function fillTypes(cur) {
     const opts = TYPES.slice(); if (cur && !opts.includes(cur)) opts.unshift(cur);
     $("f-cat").innerHTML = `<option value="">Choisir un type…</option>` + opts.map(t => `<option ${t === cur ? "selected" : ""}>${esc(t)}</option>`).join("");
   }
+  // Affiche le logo choisi dans le formulaire, ou le bouton pour en choisir un.
   function setPreview() {
     const site = S.sites.find(s => s.id === S.editing);
     const src = F.logo !== undefined ? (F.logo || null) : (site && isImgData(site.logo) ? site.logo : null);
@@ -630,6 +690,7 @@
     $("logoPrev").innerHTML = src ? `<img src="${esc(src)}" alt="">` : fav ? `<img src="${esc(fav)}" alt="">` : esc(initials($("f-name").value || "?"));
     $("dropLogo").hidden = !src;
   }
+  // Ouvre le formulaire, vide pour un ajout ou prérempli pour une modification.
   function openSheet(site) {
     S.editing = site ? site.id : null; S.menu = null; F.logo = undefined;
     $("formTitle").textContent = site ? "Modifier le site" : "Nouveau site";
@@ -638,6 +699,7 @@
     $("formErr").hidden = true; $("scrim").hidden = false; setPreview(); renderDash();
     setTimeout(() => $("f-name").focus(), 50);
   }
+  // Ferme le formulaire et oublie les changements non enregistrés.
   function closeSheet() { $("scrim").hidden = true; S.editing = null; F.logo = undefined; }
   const ferr = m => { $("formErr").textContent = m; $("formErr").hidden = false; };
   $("addBtn").onclick = () => openSheet(null);
@@ -647,6 +709,7 @@
     if (e.key === "Escape") { if (!$("scrim").hidden) closeSheet(); else if (S.menu || S.confirm) { S.menu = S.confirm = null; renderDash(); } else if (S.view === "detail") closeDetail(); }
   });
   $("f-name").addEventListener("input", setPreview);
+  // Choix d'un logo : image de 8 Mo au plus, réduite à 160 × 160 px en PNG avant l'envoi.
   $("pickLogo").onclick = () => $("f-logo").click();
   $("f-logo").onchange = e => {
     const f = e.target.files[0]; e.target.value = "";
@@ -665,6 +728,7 @@
     img.src = url;
   };
   $("dropLogo").onclick = () => { F.logo = ""; setPreview(); };
+  // Enregistrement d'un site : contrôle des champs, puis ajout ou mise à jour dans la base.
   $("form").addEventListener("submit", async e => {
     e.preventDefault();
     const name = $("f-name").value.trim(), url = normUrl($("f-url").value);
@@ -684,10 +748,12 @@
     finally { $("saveBtn").disabled = false; $("saveBtn").textContent = "Enregistrer"; }
   });
 
-  /* ---------- card interactions ---------- */
+  /* ---------- actions sur les cartes ---------- */
+  // Recherche et filtre par catégorie sur le tableau de bord.
   $("q").addEventListener("input", e => { S.q = e.target.value; renderDash(); });
   $("chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { S.cat = b.dataset.cat; renderDash(); } });
   document.addEventListener("click", e => { if (S.menu && !e.target.closest(".menu") && !e.target.closest(".more")) { S.menu = null; renderDash(); } });
+  // Actions sur une carte : menu, infos, copie du lien, capture, modification, suppression.
   $("grid").addEventListener("click", async e => {
     const b = e.target.closest("[data-act]"); if (!b) return;
     e.preventDefault();
@@ -710,10 +776,11 @@
     }
   });
 
-  /* ---------- splash ---------- */
+  /* ---------- écran de démarrage ---------- */
   const started = performance.now();
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let splashDone = false;
+  // Retire l'écran de démarrage une fois les données prêtes.
   function endSplash() {
     if (splashDone) return; splashDone = true;
     const wait = reduce ? 0 : Math.max(0, 1800 - (performance.now() - started));
@@ -724,8 +791,9 @@
   }
   setTimeout(endSplash, 5000);
 
-  /* ---------- auth ---------- */
+  /* ---------- connexion ---------- */
   let authMode = "login";
+  // Affiche une seule vue à la fois : connexion, accès refusé ou tableau de bord.
   function showView(v) {
     $("auth").hidden = v !== "auth"; $("denied").hidden = v !== "denied";
     $("headR").hidden = v !== "app";
@@ -733,6 +801,7 @@
     $("detail").hidden = v !== "app" || S.view !== "detail";
     if (v !== "app") setNotice(null);
   }
+  // Bascule le formulaire entre connexion, création de compte et mot de passe oublié.
   function setAuthMode(mode) {
     authMode = mode;
     const t = { login: ["Connexion", "Accès réservé aux comptes autorisés.", "Se connecter"],
@@ -750,6 +819,7 @@
   $("toReset").onclick = () => setAuthMode("reset");
   const aErr = m => { $("authErr").textContent = m; $("authErr").hidden = false; $("authOk").hidden = true; };
   const aOk = m => { $("authOk").textContent = m; $("authOk").hidden = false; $("authErr").hidden = true; };
+  // Traduit en français les messages d'erreur de connexion de Supabase.
   const frAuth = m => {
     if (/Invalid login credentials/i.test(m)) return "E-mail ou mot de passe incorrect.";
     if (/Email not confirmed/i.test(m)) return "Confirme d'abord ton adresse avec le lien reçu par e-mail.";
@@ -758,6 +828,7 @@
     if (/rate limit|security purposes/i.test(m)) return "Trop de tentatives. Réessaie dans quelques minutes.";
     return m;
   };
+  // Envoi du formulaire de connexion, de création de compte ou de réinitialisation.
   $("authForm").addEventListener("submit", async e => {
     e.preventDefault();
     const email = $("a-email").value.trim(), pw = $("a-pw").value;
@@ -786,12 +857,15 @@
     } catch (x) { aErr(frAuth(x.message || "La connexion a échoué.")); }
     finally { btn.disabled = false; }
   });
+  // Déconnexion : on vide les données affichées et on revient à l'écran de connexion.
   async function logout() { await sb.auth.signOut(); S.me = null; S.sites = []; mon.ov = null; S.loaded = false; S.view = "dash"; setAuthMode("login"); showView("auth"); }
   $("logoutBtn").onclick = logout;
   $("deniedLogout").onclick = logout;
+  // Compte connecté mais non autorisé : on l'explique et on propose de se déconnecter.
   function showDenied(msg) { $("deniedText").textContent = (msg || "Ce compte n'est pas autorisé sur Athena.") + " Demande à un administrateur d'ajouter ton adresse."; S.me = null; showView("denied"); endSplash(); }
 
   let booting = false;
+  // Démarrage : vérifie la session, puis affiche la connexion ou le tableau de bord.
   async function boot() {
     if (booting) return; booting = true;
     try { await bootInner(); } finally { booting = false; }

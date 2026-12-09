@@ -1,4 +1,4 @@
-/* Layout: wordmark bar → health strip → grid of live site cards; a site's "Infos" replaces the grid with a tabbed monitor sheet */
+/* Mise en page : barre du logo → bandeau de santé → grille des cartes de sites ; « Infos » remplace la grille par la fiche du site, en onglets. */
 :root {
   --bg: #f5f7f7;
   --surface: #ffffff;
@@ -49,7 +49,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .num { font-variant-numeric: tabular-nums; }
 
-/* ---------- Mark ---------- */
+/* ---------- Logo ---------- */
 .mark { width: 34px; height: 34px; flex: none; }
 .mark rect { fill: var(--ink); }
 .mark .helm { fill: var(--bg); }
@@ -75,7 +75,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .spin svg { animation: rot 1s linear infinite; }
 @keyframes rot { to { transform: rotate(360deg); } }
 
-/* ---------- Dashboard ---------- */
+/* ---------- Tableau de bord ---------- */
 .bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .bar h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.1; }
 .tools { display: flex; gap: 8px; align-items: center; flex: 1 1 280px; justify-content: flex-end; min-width: 0; }
@@ -106,7 +106,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .notice { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 14px; color: var(--muted); }
 .notice b { color: var(--ink); font-weight: 600; }
 
-/* ---------- Status ---------- */
+/* ---------- Statuts ---------- */
 .dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; display: inline-block; }
 .s-up .dot, .dot.up { background: var(--up); }
 .s-warn .dot, .dot.warn { background: var(--warn); }
@@ -121,7 +121,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .s-down .pill, .pill.s-down { color: var(--down); border-color: color-mix(in srgb, var(--down) 45%, var(--line)); }
 .pill .ms { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 
-/* ---------- Cards ---------- */
+/* ---------- Cartes des sites ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
 .card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; display: flex; flex-direction: column; min-width: 0; transition: border-color .2s, box-shadow .2s, transform .2s; }
 .card.s-up { border-color: color-mix(in srgb, var(--up) 38%, var(--line)); }
@@ -173,7 +173,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .empty { border: 1px dashed var(--line); border-radius: 18px; padding: 40px 20px; text-align: center; color: var(--muted); font-size: 14px; }
 .empty b { display: block; color: var(--ink); font-weight: 600; font-size: 16px; margin-bottom: 4px; }
 
-/* ---------- Detail ---------- */
+/* ---------- Fiche d'un site ---------- */
 .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font-size: 14px; padding: 4px 0; }
 .back:hover { color: var(--ink); }
 .back svg { width: 16px; height: 16px; }
@@ -269,7 +269,7 @@ tr:last-child td { border-bottom: 0; }
 .li .grow div { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .loading-box { padding: 40px; text-align: center; color: var(--muted); }
 
-/* ---------- Sheet ---------- */
+/* ---------- Formulaire d'ajout ---------- */
 .scrim { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, var(--ink) 30%, transparent); display: flex; align-items: center; justify-content: center; padding: 20px; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .sheet { width: 100%; max-width: 460px; max-height: 100%; overflow: auto; background: var(--surface); border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 24px 60px -20px rgba(0,0,0,.35); animation: rise .22s cubic-bezier(.2,.8,.2,1); }
 @keyframes rise { from { transform: translateY(12px); opacity: 0; } }
@@ -282,7 +282,7 @@ tr:last-child td { border-bottom: 0; }
 .logo-pick .ico { width: 56px; height: 56px; border-radius: 14px; font-size: 18px; }
 .logo-pick .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
-/* ---------- Splash ---------- */
+/* ---------- Écran de démarrage ---------- */
 .splash { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: grid; place-items: center; transition: opacity .45s ease, visibility .45s; }
 .splash.out { opacity: 0; visibility: hidden; }
 .splash-in { display: flex; flex-direction: column; align-items: center; gap: 20px; }
@@ -311,7 +311,7 @@ tr:last-child td { border-bottom: 0; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
-/* ---------- Auth (standalone) ---------- */
+/* ---------- Connexion ---------- */
 html, body { min-height: 100%; }
 .auth { min-height: calc(100vh - 120px); display: grid; place-items: center; }
 .auth-card { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 28px 24px; display: flex; flex-direction: column; gap: 16px; box-shadow: var(--shadow); }
